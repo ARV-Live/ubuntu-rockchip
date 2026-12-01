@@ -8,7 +8,7 @@
 # in build-image.sh, after the rootfs is laid onto the image and right before
 # u-boot-update runs. Given the mounted writable root and a .dts, it:
 #   1. compiles <overlay>.dts -> <overlay>.dtbo (dtc, overlay mode)
-#   2. drops it into /usr/lib/firmware/<kver>/device-tree/rockchip/overlay/
+#   2. drops it into /usr/lib/linux-image-<kver>/rockchip/overlay/
 #      (alongside the kernel's stock overlays)
 #   3. appends it to U_BOOT_FDT_OVERLAYS in /etc/default/u-boot (preserving any
 #      overlays already registered, so it is safe to call once per overlay)
@@ -34,17 +34,18 @@ fi
 
 name="$(basename "${dts%.dts}")"
 
-# The kernel's overlays live at /usr/lib/firmware/<kver>/device-tree/rockchip/overlay
-# (/lib -> /usr/lib via usrmerge); the stock ones (orangepi-5-*.dtbo, ...) sit
-# there. u-boot-update references overlays as device-tree/rockchip/overlay/<name>.dtbo,
-# relative to the per-kernel FDT dir (U_BOOT_FDT_OVERLAYS_DIR=/lib/firmware/ +
-# kernel version). Drop ours in that same directory and use the same relative ref.
-overlay_ref="device-tree/rockchip/overlay/${name}.dtbo"
-overlay_dir="$(find "${writable}/usr/lib/firmware" -type d -path '*/device-tree/rockchip/overlay' 2>/dev/null | sort | tail -n1)"
-if [ -z "${overlay_dir}" ]; then
-    echo "Error: could not locate */device-tree/rockchip/overlay under ${writable}/usr/lib/firmware"
+# The kernel's DTBs and stock overlays live at /usr/lib/linux-image-<kver>/rockchip/
+# (bindeb-pkg layout). u-boot-update resolves U_BOOT_FDT_OVERLAYS entries relative
+# to U_BOOT_FDT_OVERLAYS_DIR + kernel version (= /usr/lib/linux-image-<kver>, set in
+# /etc/u-boot-menu/conf.d/), so register ours as rockchip/overlay/<name>.dtbo.
+overlay_ref="rockchip/overlay/${name}.dtbo"
+kernel_dir="$(find "${writable}/usr/lib" -maxdepth 1 -type d -name 'linux-image-*' | sort | tail -n1)"
+if [ -z "${kernel_dir}" ]; then
+    echo "Error: could not locate /usr/lib/linux-image-* under ${writable}"
     exit 1
 fi
+overlay_dir="${kernel_dir}/rockchip/overlay"
+mkdir -p "${overlay_dir}"
 
 echo "Installing device-tree overlay -> ${overlay_dir}/${name}.dtbo"
 # -@ keeps the __symbols__/__fixups__ needed to resolve the &phandle references

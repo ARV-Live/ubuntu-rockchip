@@ -7,7 +7,7 @@ cd "$(dirname -- "$(readlink -f -- "$0")")"
 
 usage() {
 cat << HEREDOC
-Usage: $0 --board=[rock-5b-plus] --suite=[noble] --flavor=[server]
+Usage: $0 --board=[rock-5b-plus] --suite=[resolute] --flavor=[server]
 
 Required arguments:
   -b, --board=BOARD      target board 
@@ -20,7 +20,7 @@ Optional arguments:
   -ko, --kernel-only     only compile the kernel
   -uo, --uboot-only      only compile uboot
   -ro, --rootfs-only     only build rootfs
-  -l,  --launchpad       use kernel and uboot from launchpad repo
+  -mo, --multimedia-only only build the rockchip multimedia packages (mpp, librga, gstreamer)
   -v,  --verbose         increase the verbosity of the bash script
 HEREDOC
 }
@@ -74,8 +74,8 @@ while [ "$#" -gt 0 ]; do
             export ROOTFS_ONLY=Y
             shift
             ;;
-        -l|--launchpad)
-            export LAUNCHPAD=Y
+        -mo|--multimedia-only)
+            export MULTIMEDIA_ONLY=Y
             shift
             ;;
         -c|--clean)
@@ -187,6 +187,15 @@ if [ "${ROOTFS_ONLY}" == "Y" ]; then
     exit 0
 fi
 
+if [ "${MULTIMEDIA_ONLY}" == "Y" ]; then
+    if [ -z "${SUITE}" ]; then
+        usage
+        exit 1
+    fi
+    ./scripts/build-multimedia.sh
+    exit 0
+fi
+
 if [ "${UBOOT_ONLY}" == "Y" ]; then
     if [ -z "${BOARD}" ]; then
         usage
@@ -203,18 +212,17 @@ if [ -z "${BOARD}" ] || [ -z "${SUITE}" ] || [ -z "${FLAVOR}" ]; then
 fi
 
 # Build the Linux kernel if not found
-if [[ ${LAUNCHPAD} != "Y" ]]; then
-    if [[ ! -e "$(find build/linux-image-*.deb | sort | tail -n1)" || ! -e "$(find build/linux-headers-*.deb | sort | tail -n1)" ]]; then
-        ./scripts/build-kernel.sh
-    fi
+if [[ ! -e "$(find build/linux-image-*.deb | sort | tail -n1)" || ! -e "$(find build/linux-headers-*.deb | sort | tail -n1)" ]]; then
+    ./scripts/build-kernel.sh
 fi
 
 # Build U-Boot if not found
-if [[ ${LAUNCHPAD} != "Y" ]]; then
-    if [[ ! -e "$(find build/u-boot-"${BOARD}"_*.deb | sort | tail -n1)" ]]; then
-        ./scripts/build-u-boot.sh
-    fi
+if [[ ! -e "$(find build/u-boot-"${BOARD}"_*.deb | sort | tail -n1)" ]]; then
+    ./scripts/build-u-boot.sh
 fi
+
+# Build the rockchip multimedia packages (skips itself if already built)
+./scripts/build-multimedia.sh
 
 # Create the root filesystem
 ./scripts/build-rootfs.sh

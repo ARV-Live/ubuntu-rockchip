@@ -14,7 +14,7 @@ jobs:
           flavor:
             - server
           suite:
-            - noble
+            - resolute
     steps:
       - name: Get more disk space
         uses: jlumbroso/free-disk-space@main
@@ -42,7 +42,7 @@ jobs:
           debootstrap flex libssl-dev bc rsync kmod cpio xz-utils fakeroot parted \
           udev dosfstools uuid-runtime git-lfs device-tree-compiler python3 \
           python-is-python3 fdisk bc debhelper python3-pyelftools python3-setuptools \
-          python3-pkg-resources swig libfdt-dev libpython3-dev dctrl-tools
+          python3-pkg-resources swig libfdt-dev libpython3-dev dctrl-tools mmdebstrap
 
       - name: Build
         shell: bash
@@ -51,8 +51,8 @@ jobs:
       - name: Upload
         uses: actions/upload-artifact@v7
         with:
-            name: ubuntu-24.04-preinstalled-${{ matrix.flavor }}-arm64-rootfs
-            path: ./build/ubuntu-24.04-preinstalled-${{ matrix.flavor }}-arm64.rootfs.tar.xz
+            name: ubuntu-26.04-preinstalled-${{ matrix.flavor }}-arm64-rootfs
+            path: ./build/ubuntu-26.04-preinstalled-${{ matrix.flavor }}-arm64.rootfs.tar.xz
             if-no-files-found: error
 
   kernel:
@@ -61,7 +61,7 @@ jobs:
     strategy:
         matrix:
           suite:
-            - noble
+            - resolute
     steps:
       - name: Get more disk space
         uses: jlumbroso/free-disk-space@main
@@ -89,10 +89,11 @@ jobs:
           debootstrap flex libssl-dev bc rsync kmod cpio xz-utils fakeroot parted \
           udev dosfstools uuid-runtime git-lfs device-tree-compiler python3 \
           python-is-python3 fdisk bc debhelper python3-pyelftools python3-setuptools \
-          python3-pkg-resources swig libfdt-dev libpython3-dev
+          python3-pkg-resources swig libfdt-dev libpython3-dev libelf-dev
 
       # The kernel is pinned to a branch; key the cache on its exact HEAD
-      # commit so a hit always corresponds to identical source (no staleness).
+      # commit plus our config and build script, so a hit always corresponds to
+      # identical source and configuration (no staleness).
       - name: Resolve kernel commit
         id: kver
         shell: bash
@@ -105,7 +106,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: build/linux-*.deb
-          key: kernel-${{ matrix.suite }}-${{ steps.kver.outputs.sha }}
+          key: kernel-${{ matrix.suite }}-${{ steps.kver.outputs.sha }}-${{ hashFiles('packages/linux-rockchip/*', 'scripts/build-kernel.sh') }}
 
       - name: Build
         if: steps.kcache.outputs.cache-hit != 'true'
@@ -119,9 +120,47 @@ jobs:
             path: ./build/linux-*.deb
             if-no-files-found: error
 
+  multimedia:
+    runs-on: ubuntu-24.04-arm
+    name: Build multimedia
+    strategy:
+        matrix:
+          suite:
+            - resolute
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          sudo apt-get update && sudo apt-get purge needrestart -y
+          sudo apt-get install -y mmdebstrap
+
+      # Sources are pinned to exact commits inside the script, so its hash
+      # identifies the build.
+      - name: Cache multimedia packages
+        id: mcache
+        uses: actions/cache@v5
+        with:
+          path: build/multimedia/*.deb
+          key: multimedia-${{ matrix.suite }}-${{ hashFiles('scripts/build-multimedia.sh') }}
+
+      - name: Build
+        if: steps.mcache.outputs.cache-hit != 'true'
+        shell: bash
+        run: sudo ./build.sh --suite=${{ matrix.suite }} --multimedia-only
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+            name: rockchip-multimedia-${{ matrix.suite }}
+            path: ./build/multimedia/*.deb
+            if-no-files-found: error
+
   build:
     runs-on: ubuntu-24.04-arm
-    needs: [rootfs, kernel]
+    needs: [rootfs, kernel, multimedia]
     name: Build image
 
     strategy:
@@ -131,7 +170,7 @@ jobs:
         flavor:
           - server
         suite:
-          - noble
+          - resolute
 
     steps:
       - name: Get more disk space
@@ -160,7 +199,7 @@ jobs:
           debootstrap flex libssl-dev bc rsync kmod cpio xz-utils fakeroot parted \
           udev dosfstools uuid-runtime git-lfs device-tree-compiler python3 \
           python-is-python3 fdisk bc debhelper python3-pyelftools python3-setuptools \
-          python3-pkg-resources swig libfdt-dev libpython3-dev dctrl-tools
+          python3-pkg-resources swig libfdt-dev libpython3-dev dctrl-tools mmdebstrap
 
       # U-Boot is pinned to an exact commit in debian/upstream; key on it so a
       # hit always matches the source. build.sh skips the u-boot build when the
@@ -182,7 +221,7 @@ jobs:
       - name: Checkout rootfs
         uses: actions/download-artifact@v8
         with:
-            name: ubuntu-24.04-preinstalled-${{ matrix.flavor }}-arm64-rootfs
+            name: ubuntu-26.04-preinstalled-${{ matrix.flavor }}-arm64-rootfs
             path: ./build/
 
       - name: Checkout kernel
@@ -191,6 +230,12 @@ jobs:
             name: linux-rockchip-6.1
             path: ./build/
 
+      - name: Checkout multimedia
+        uses: actions/download-artifact@v8
+        with:
+            name: rockchip-multimedia-${{ matrix.suite }}
+            path: ./build/multimedia/
+
       - name: Build
         shell: bash
         run: sudo ./build.sh --board=${{ matrix.board }} --suite=${{ matrix.suite }} --flavor=${{ matrix.flavor }}
@@ -198,6 +243,6 @@ jobs:
       - name: Upload
         uses: actions/upload-artifact@v7
         with:
-          name: ubuntu-24.04-preinstalled-${{ matrix.flavor }}-arm64-${{ matrix.board }}
+          name: ubuntu-26.04-preinstalled-${{ matrix.flavor }}-arm64-${{ matrix.board }}
           path: ./images/ubuntu-*-preinstalled-${{ matrix.flavor }}-arm64-${{ matrix.board }}.*
           if-no-files-found: error

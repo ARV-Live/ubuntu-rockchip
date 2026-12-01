@@ -1,9 +1,9 @@
 #!/bin/bash
 
-set -eE 
+set -eE
 trap 'echo Error: in $0 on line $LINENO' ERR
 
-if [ "$(id -u)" -ne 0 ]; then 
+if [ "$(id -u)" -ne 0 ]; then
     echo "Please run as root"
     exit 1
 fi
@@ -27,116 +27,55 @@ fi
 # shellcheck source=/dev/null
 source "../config/flavors/${FLAVOR}.sh"
 
-if [[ -f ubuntu-${RELASE_VERSION}-preinstalled-${FLAVOR}-arm64.rootfs.tar.xz ]]; then
+rootfs_tar="ubuntu-${RELASE_VERSION}-preinstalled-${FLAVOR}-arm64.rootfs.tar.xz"
+if [[ -f ${rootfs_tar} ]]; then
     exit 0
 fi
 
-pushd .
+# Bootstrap the rootfs. On a foreign-arch host mmdebstrap uses qemu-user via
+# binfmt automatically. The chroot hooks carry over what the old livecd-rootfs
+# ubuntu-cpc build did; 99mmdebstrap holds the build-time apt options and must
+# not ship in the image.
+chroot_dir=rootfs-base
+mirror=http://ports.ubuntu.com/ubuntu-ports
+components="main restricted universe multiverse"
+rm -rf "${chroot_dir}" && mkdir -p "${chroot_dir}"
+mmdebstrap --arch=arm64 \
+    --aptopt='APT::Install-Recommends "true"' \
+    --include="${ROOTFS_PACKAGES}" \
+    --customize-hook='chroot "$1" apt-get -y purge flash-kernel fwupd' \
+    --customize-hook='chroot "$1" sh -c "for g in admin netdev lxd; do groupadd -f -r \$g; done"' \
+    --customize-hook='chroot "$1" locale-gen en_US.UTF-8' \
+    --customize-hook='chroot "$1" sh -c "! command -v pro > /dev/null || pro config set apt_news=false"' \
+    --customize-hook='rm -f "$1/etc/apt/apt.conf.d/99mmdebstrap"' \
+    "${SUITE}" "${chroot_dir}" \
+    "deb ${mirror} ${SUITE} ${components}" \
+    "deb ${mirror} ${SUITE}-updates ${components}" \
+    "deb ${mirror} ${SUITE}-security ${components}"
 
-tmp_dir=$(mktemp -d)
-cd "${tmp_dir}" || exit 1
+# Files a regular Ubuntu install would have that mmdebstrap does not create
+echo "ubuntu" > "${chroot_dir}/etc/hostname"
+echo 'LANG="C.UTF-8"' > "${chroot_dir}/etc/default/locale"
+cat > "${chroot_dir}/etc/hosts" << EOF
+127.0.0.1 localhost
 
-# Clone the livecd rootfs fork
-git clone https://github.com/Joshua-Riek/livecd-rootfs
-cd livecd-rootfs || exit 1
+::1     ip6-localhost ip6-loopback
+fe00::0 ip6-localnet
+ff00::0 ip6-mcastprefix
+ff02::1 ip6-allnodes
+ff02::2 ip6-allrouters
+EOF
+ln -sf ../run/systemd/resolve/stub-resolv.conf "${chroot_dir}/etc/resolv.conf"
 
-# Install build deps
-apt-get update
-apt-get build-dep . -y
+# Quieter server: no apport, release-upgrade prompts, or motd news
+[ -f "${chroot_dir}/etc/default/apport" ] && sed -i 's/enabled=1/enabled=0/' "${chroot_dir}/etc/default/apport"
+[ -f "${chroot_dir}/etc/update-manager/release-upgrades" ] && sed -i 's/^Prompt=.*/Prompt=never/' "${chroot_dir}/etc/update-manager/release-upgrades"
+[ -f "${chroot_dir}/etc/default/motd-news" ] && sed -i 's/ENABLED=1/ENABLED=0/' "${chroot_dir}/etc/default/motd-news"
 
-# Build the package
-dpkg-buildpackage -us -uc
-
-# Install the custom livecd rootfs package
-apt-get install ../livecd-rootfs_*.deb --assume-yes --allow-downgrades --allow-change-held-packages
-dpkg -i ../livecd-rootfs_*.deb
-apt-mark hold livecd-rootfs
-
-rm -rf "${tmp_dir}"
-
-popd
-
-mkdir -p live-build && cd live-build
-
-# Query the system to locate livecd-rootfs auto script installation path
-cp -r "$(dpkg -L livecd-rootfs | grep "auto$")" auto
-
-set +e
-
-export ARCH=arm64
-export IMAGEFORMAT=none
-export IMAGE_TARGETS=none
-
-# On a native arm64 host (e.g. ubuntu-24.04-arm runners) debootstrap runs
-# directly; the qemu-user bootstrap shim is only needed when building on a
-# foreign architecture (e.g. x86 runners).
-qemu_args=()
-if [ "$(dpkg --print-architecture)" != "arm64" ]; then
-    qemu_args=(--bootstrap-qemu-arch arm64 --bootstrap-qemu-static /usr/bin/qemu-aarch64-static)
-fi
-
-# Populate the configuration directory for live build
-lb config \
-    --architecture arm64 \
-    "${qemu_args[@]}" \
-    --archive-areas "main restricted universe multiverse" \
-    --parent-archive-areas "main restricted universe multiverse" \
-    --mirror-bootstrap "https://ports.ubuntu.com" \
-    --parent-mirror-bootstrap "https://ports.ubuntu.com" \
-    --mirror-chroot-security "https://ports.ubuntu.com" \
-    --parent-mirror-chroot-security "https://ports.ubuntu.com" \
-    --mirror-binary-security "https://ports.ubuntu.com" \
-    --parent-mirror-binary-security "https://ports.ubuntu.com" \
-    --mirror-binary "https://ports.ubuntu.com" \
-    --parent-mirror-binary "https://ports.ubuntu.com" \
-    --keyring-packages ubuntu-keyring \
-    --linux-flavours "${KERNEL_FLAVOR}"
-
-if [ "${SUITE}" == "noble" ]; then
-    # Pin rockchip package archives
-    (
-        echo "Package: *"
-        echo "Pin: release o=LP-PPA-jjriek-rockchip"
-        echo "Pin-Priority: 1001"
-        echo ""
-        echo "Package: *"
-        echo "Pin: release o=LP-PPA-jjriek-rockchip-multimedia"
-        echo "Pin-Priority: 1001"
-    ) > config/archives/extra-ppas.pref.chroot
-fi
-
-if [ "${SUITE}" == "noble" ]; then
-    # Ignore custom ubiquity package (mistake i made, uploaded to wrong ppa)
-    (
-        echo "Package: oem-*"
-        echo "Pin: release o=LP-PPA-jjriek-rockchip-multimedia"
-        echo "Pin-Priority: -1"
-        echo ""
-        echo "Package: ubiquity*"
-        echo "Pin: release o=LP-PPA-jjriek-rockchip-multimedia"
-        echo "Pin-Priority: -1"
-
-    ) > config/archives/extra-ppas-ignore.pref.chroot
-fi
-
-# Snap packages to install
-(
-    echo "snapd/classic=stable"
-    echo "core22/classic=stable"
-    echo "lxd/classic=stable"
-) > config/seeded-snaps
-
-# Generic packages to install
-echo "software-properties-common" > config/package-lists/my.list.chroot
-
-# Specific packages to install for ubuntu server
-echo "ubuntu-server-rockchip" >> config/package-lists/my.list.chroot
-
-# Build the rootfs
-lb build
-
-set -eE 
+# AppArmor stays masked as on the old image: Ubuntu 26.04's profiles target
+# Ubuntu's own kernels, not the Rockchip 6.1 vendor kernel.
+ln -sf /dev/null "${chroot_dir}/etc/systemd/system/apparmor.service"
 
 # Tar the entire rootfs
-(cd chroot/ &&  tar -p -c --sort=name --xattrs --xattrs-include='*' ./*) | xz -3 -T0 > "ubuntu-${RELASE_VERSION}-preinstalled-${FLAVOR}-arm64.rootfs.tar.xz"
-mv "ubuntu-${RELASE_VERSION}-preinstalled-${FLAVOR}-arm64.rootfs.tar.xz" ../
+(cd "${chroot_dir}" && tar -p -c --sort=name --xattrs --xattrs-include='*' ./*) | xz -3 -T0 > "${rootfs_tar}"
+rm -rf "${chroot_dir}"
