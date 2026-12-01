@@ -39,4 +39,12 @@ make olddefconfig
 
 # Compile the kernel into deb packages (linux-image, linux-headers, linux-libc-dev)
 # in build/. DTBs land in /usr/lib/linux-image-<kver>/rockchip/.
-make -j"$(nproc)" LOCALVERSION=-rockchip KDEB_PKGVERSION="$(make -s kernelversion)-1" bindeb-pkg
+# KBUILD_IMAGE: ship the raw Image as /boot/vmlinuz (like Armbian and the old
+# Joshua-Riek kernel). The arm64 default is Image.gz, which Radxa's vendor
+# U-Boot does not boot (board hangs right after U-Boot, solid blue LED).
+make -j"$(nproc)" LOCALVERSION=-rockchip KDEB_PKGVERSION="$(make -s kernelversion)-1" \
+    KBUILD_IMAGE=arch/arm64/boot/Image bindeb-pkg
+
+# Guard: vmlinuz must be a raw arm64 Image ("ARMd" magic at offset 56)
+dpkg-deb --fsys-tarfile "$(find .. -maxdepth 1 -name 'linux-image-*.deb' ! -name '*-dbg_*' | sort | tail -n1)" \
+    | tar -xOf - --wildcards './boot/vmlinuz-*' | head -c 60 | tail -c 4 | grep -q ARMd
