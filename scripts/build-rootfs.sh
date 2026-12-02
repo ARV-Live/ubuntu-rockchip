@@ -35,7 +35,10 @@ fi
 # Bootstrap the rootfs. On a foreign-arch host mmdebstrap uses qemu-user via
 # binfmt automatically. The chroot hooks carry over what the old livecd-rootfs
 # ubuntu-cpc build did; 99mmdebstrap holds the build-time apt options and must
-# not ship in the image.
+# not ship in the image. systemd-networkd must be enabled like on Ubuntu's own
+# images: on first boot cloud-init writes the netplan config after systemd has
+# planned the boot, so netplan's runtime enablement alone never starts it
+# (eth0 stays down).
 chroot_dir=rootfs-base
 mirror=http://ports.ubuntu.com/ubuntu-ports
 components="main restricted universe multiverse"
@@ -46,6 +49,7 @@ mmdebstrap --arch=arm64 \
     --customize-hook='chroot "$1" apt-get -y purge flash-kernel fwupd' \
     --customize-hook='chroot "$1" sh -c "for g in admin netdev lxd; do groupadd -f -r \$g; done"' \
     --customize-hook='chroot "$1" locale-gen en_US.UTF-8' \
+    --customize-hook='chroot "$1" systemctl enable systemd-networkd' \
     --customize-hook='chroot "$1" sh -c "! command -v pro > /dev/null || pro config set apt_news=false"' \
     --customize-hook='rm -f "$1/etc/apt/apt.conf.d/99mmdebstrap"' \
     "${SUITE}" "${chroot_dir}" \
