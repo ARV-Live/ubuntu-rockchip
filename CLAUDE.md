@@ -43,7 +43,7 @@ config/flavors/<flavor>.sh ─┼─ sourced into env by build.sh / each script 
 config/boards/rock-5b-plus.sh ┘ (UBOOT_PACKAGE, UBOOT_RULES_TARGET, config_image_hook__rock-5b-plus())
             │
             ▼
-build-kernel.sh      clones armbian/linux-rockchip @ KERNEL_BRANCH (rk-6.1-rkr7.2, Rockchip 6.1 BSP), applies packages/linux-rockchip/rk35xx-vendor.config (Armbian's, minus WERROR/debug info), `make bindeb-pkg` -> linux-image/linux-headers .debs
+build-kernel.sh      clones armbian/linux-rockchip @ KERNEL_BRANCH (rk-6.1-rkr7.2, Rockchip 6.1 BSP), applies packages/linux-rockchip/patches/*.patch and rk35xx-vendor.config (Armbian's, minus WERROR/debug info), `make bindeb-pkg` -> linux-image/linux-headers .debs
 build-u-boot.sh      clones upstream u-boot (packages/u-boot-radxa-rk3588/debian/upstream), grafts our debian/, builds u-boot-rock-5b-plus_*.deb
 build-multimedia.sh  in a throwaway mmdebstrap chroot of SUITE, builds mpp, librga, gstreamer1.0-rockchip1 from commits pinned in the script -> build/multimedia/*.deb
 build-rootfs.sh      mmdebstrap of SUITE with ROOTFS_PACKAGES (+Recommends) and the old livecd-rootfs tweaks -> ubuntu-26.04-preinstalled-<flavor>-arm64.rootfs.tar.xz  (board-agnostic)

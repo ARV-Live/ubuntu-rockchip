@@ -27,6 +27,11 @@ fi
 cd linux-rockchip
 git checkout "${KERNEL_BRANCH}"
 
+# Our kernel patches (idempotent: a local build reuses the tree)
+for p in ../../packages/linux-rockchip/patches/*.patch; do
+    git apply --reverse --check "${p}" 2> /dev/null || git apply "${p}"
+done
+
 export ARCH=arm64
 export CROSS_COMPILE=aarch64-linux-gnu-
 export LANG=C
